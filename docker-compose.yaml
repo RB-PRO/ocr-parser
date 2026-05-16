@@ -1,0 +1,50 @@
+services:
+  # DeepSeek-OCR
+  vllm-ocr:
+    image: vllm/vllm-openai:nightly
+    container_name: vllm-ocr
+    runtime: nvidia 
+    environment:
+      - NVIDIA_VISIBLE_DEVICES=all
+    ports:
+      - "8001:8000"
+    volumes:
+      - ~/.cache/huggingface:/root/.cache/huggingface
+    command: >
+      deepseek-ai/DeepSeek-OCR-2
+      --trust-remote-code
+      --max-model-len 8192
+      --gpu-memory-utilization 0.8
+      --no-enable-prefix-caching
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+
+  # Qwen для структуризации
+  vllm-qwen:
+    image: vllm/vllm-openai:nightly
+    container_name: vllm-qwen
+    runtime: nvidia
+    environment:
+      - NVIDIA_VISIBLE_DEVICES=all
+    ports:
+      - "8002:8000"
+    volumes:
+      - ~/.cache/huggingface:/root/.cache/huggingface
+    command: >
+      --model Qwen/Qwen2.5-1.5B-Instruct
+      --trust-remote-code
+      --max-model-len  8192
+      --gpu-memory-utilization 0.8
+      --no-enable-prefix-caching
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
