@@ -11,8 +11,8 @@ import (
 )
 
 const (
-	ImageFolder = "./"
-	// ImageFolder = "images/"
+	//	ImageFolder = "./"
+	ImageFolder = "images/"
 	//ImageFolder = "images_test/"
 )
 

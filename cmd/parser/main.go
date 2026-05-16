@@ -16,6 +16,7 @@ func main() {
 
 	appFields := make([]ocr.ApplicantFields, 0, len(allTexts))
 	for i, allText := range allTexts {
+		fmt.Println("->", i)
 		appField, err := ocr.ExtractFields(allText)
 		if err != nil {
 			fmt.Println("err", i, err)
