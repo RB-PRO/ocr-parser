@@ -11,30 +11,10 @@ import (
 )
 
 const (
-	//	ImageFolder = "./"
-	ImageFolder = "images/"
+	ImageFolder = ".\\"
+	//ImageFolder = "images/"
 	//ImageFolder = "images_test/"
 )
-
-const promt = `
-ФИО заявителя
-Телефон заявителя
-EMAIL заявителя
-Адрес организации
-Наименование организации
-Фактический адрес организации
-ИНН
-ОГРН(при наличии)
-Категория
-Сфера деятельности
-Должность
-ФИО Руководителя
-Должность руководителя
-Телефон руководителя
-Суть проблемы
-Пояснение к сложившейся ситуации
-Страница проблемы на сайте
-`
 
 func main() {
 	imageMap := scanImageFolder(ImageFolder)
@@ -53,17 +33,6 @@ func main() {
 			fmt.Println("->", img)
 		}
 
-		//		appFields, err := ocr.ExtractFields(allText)
-		//		if err != nil {
-		//			fmt.Println("->> err", err)
-		//			continue
-		//		}
-		//		if appFields == nil {
-		//			fmt.Println("->> appFields == nil")
-		//			continue
-		//		}
-		//
-		//		fmt.Println(*appFields)
 		allTexts = append(allTexts, allText)
 	}
 
@@ -81,9 +50,14 @@ func scanImageFolder(imagesFolder string) map[string][]string {
 		if e.IsDir() {
 			continue
 		}
+		if !(strings.Contains(e.Name(), ".jpeg") ||
+			strings.Contains(e.Name(), ".png") ||
+			strings.Contains(e.Name(), ".jpg")) {
+			continue
+		}
 		imageName := e.Name()
 		imageName = strings.ReplaceAll(imageName, ".jpg", "")
-		imageName = strings.ReplaceAll(imageName, ".pkg", "")
+		imageName = strings.ReplaceAll(imageName, ".png", "")
 		imageName = strings.ReplaceAll(imageName, ".jpeg", "")
 		imageNameEntities := strings.Split(imageName, "-")
 		if len(imageNameEntities) == 0 {

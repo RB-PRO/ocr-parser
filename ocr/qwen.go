@@ -7,18 +7,30 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 )
 
-// структура ответа от чат-модели (такая же, как для OCR)
-type qwenResponse struct {
-	Choices []struct {
-		Message struct {
-			Content string `json:"content"`
-		} `json:"message"`
-	} `json:"choices"`
+type ollamaChatRequest struct {
+	Model    string         `json:"model"`
+	Messages []ollamaMsg    `json:"messages"`
+	Stream   bool           `json:"stream"`
+	Format   any            `json:"format,omitempty"`
+	Options  map[string]any `json:"options,omitempty"`
 }
 
-// поля, которые мы хотим извлечь
+type ollamaMsg struct {
+	Role    string `json:"role"`
+	Content string `json:"content"`
+}
+
+type ollamaChatResponse struct {
+	Model   string `json:"model"`
+	Message struct {
+		Content string `json:"content"`
+	} `json:"message"`
+	Done bool `json:"done"`
+}
+
 type ApplicantFields struct {
 	FIO              string `json:"fio"`
 	Phone            string `json:"phone"`
@@ -39,49 +51,59 @@ type ApplicantFields struct {
 	ProblemPageURL   string `json:"problem_page_url"`
 }
 
-// ExtractFields отправляет текст в Qwen и возвращает заполненную структуру
 func ExtractFields(ocrText string) (*ApplicantFields, error) {
-	if ocrText == "" {
+	if strings.TrimSpace(ocrText) == "" {
 		return nil, fmt.Errorf("пустой текст OCR")
 	}
 
-	// промпт с требованием вернуть JSON
-	prompt := fmt.Sprintf(`Извлеки из текста OCR перечисленные поля и верни **только** JSON-объект, без каких-либо дополнительных пояснений. Схема:
-{
-  "fio": "ФИО заявителя",
-  "phone": "Телефон заявителя",
-  "email": "EMAIL заявителя",
-  "org_address": "Адрес организации",
-  "org_name": "Наименование организации",
-  "org_actual_address": "Фактический адрес организации",
-  "inn": "ИНН",
-  "ogrn": "ОГРН",
-  "category": "Категория",
-  "activity_sphere": "Сфера деятельности",
-  "position": "Должность",
-  "head_fio": "ФИО Руководителя",
-  "head_position": "Должность руководителя",
-  "head_phone": "Телефон руководителя",
-  "problem_essence": "Суть проблемы",
-  "situation_note": "Пояснение к сложившейся ситуации",
-  "problem_page_url": "Страница проблемы на сайте"
-}
-Если поле не найдено в тексте, оставь пустую строку.
-Текст OCR:
+	schema := map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"fio":                map[string]string{"type": "string"},
+			"phone":              map[string]string{"type": "string"},
+			"email":              map[string]string{"type": "string"},
+			"org_address":        map[string]string{"type": "string"},
+			"org_name":           map[string]string{"type": "string"},
+			"org_actual_address": map[string]string{"type": "string"},
+			"inn":                map[string]string{"type": "string"},
+			"ogrn":               map[string]string{"type": "string"},
+			"category":           map[string]string{"type": "string"},
+			"activity_sphere":    map[string]string{"type": "string"},
+			"position":           map[string]string{"type": "string"},
+			"head_fio":           map[string]string{"type": "string"},
+			"head_position":      map[string]string{"type": "string"},
+			"head_phone":         map[string]string{"type": "string"},
+			"problem_essence":    map[string]string{"type": "string"},
+			"situation_note":     map[string]string{"type": "string"},
+			"problem_page_url":   map[string]string{"type": "string"},
+		},
+		"required": []string{
+			"fio", "phone", "email", "org_address", "org_name", "org_actual_address",
+			"inn", "ogrn", "category", "activity_sphere", "position", "head_fio",
+			"head_position", "head_phone", "problem_essence", "situation_note", "problem_page_url",
+		},
+		"additionalProperties": false,
+	}
+
+	prompt := fmt.Sprintf(`Извлеки из OCR-текста данные и верни только JSON строго по схеме.
+Если поле не найдено, верни пустую строку.
+
+OCR-текст:
 %s`, ocrText)
 
-	reqBody := chatRequest{
-		Model: "Qwen/Qwen2.5-1.5B-Instruct",
-		Messages: []message{
+	reqBody := ollamaChatRequest{
+		Model: "qwen2.5:1.5b-instruct",
+		Messages: []ollamaMsg{
 			{
-				Role: "user",
-				Content: []contentPart{
-					{Type: "text", Text: prompt},
-				},
+				Role:    "user",
+				Content: prompt,
 			},
 		},
-		MaxTokens:      1024,
-		ResponseFormat: &responseFormat{Type: "json_object"},
+		Stream: false,
+		Format: schema,
+		Options: map[string]any{
+			"temperature": 0,
+		},
 	}
 
 	jsonData, err := json.Marshal(reqBody)
@@ -89,39 +111,34 @@ func ExtractFields(ocrText string) (*ApplicantFields, error) {
 		return nil, fmt.Errorf("ошибка сериализации запроса: %w", err)
 	}
 
-	// Qwen запущен на порту 8002
-	resp, err := http.Post("http://localhost:8002/v1/chat/completions", "application/json", bytes.NewBuffer(jsonData))
+	client := &http.Client{Timeout: 2 * time.Minute}
+	resp, err := client.Post("http://localhost:11434/api/chat", "application/json", bytes.NewBuffer(jsonData))
 	if err != nil {
-		return nil, fmt.Errorf("ошибка HTTP-запроса к Qwen: %w", err)
+		return nil, fmt.Errorf("ошибка HTTP-запроса к Ollama: %w", err)
 	}
 	defer resp.Body.Close()
 
 	respBody, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, fmt.Errorf("ошибка чтения ответа Qwen: %w", err)
+		return nil, fmt.Errorf("ошибка чтения ответа Ollama: %w", err)
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("Qwen вернул статус %d: %s", resp.StatusCode, string(respBody))
+		return nil, fmt.Errorf("Ollama вернул статус %d: %s", resp.StatusCode, string(respBody))
 	}
+	// fmt.Println(string(respBody))
 
-	var chatResp qwenResponse
+	var chatResp ollamaChatResponse
 	if err := json.Unmarshal(respBody, &chatResp); err != nil {
-		return nil, fmt.Errorf("ошибка разбора ответа Qwen: %w", err)
+		return nil, fmt.Errorf("ошибка разбора ответа Ollama: %w", err)
 	}
 
-	if len(chatResp.Choices) == 0 {
-		return nil, fmt.Errorf("пустой ответ от Qwen")
-	}
-
-	content := chatResp.Choices[0].Message.Content
-
-	// Иногда модель оборачивает JSON в ```json ... ```
+	content := strings.TrimSpace(chatResp.Message.Content)
 	content = stripMarkdownCodeFences(content)
 
 	var fields ApplicantFields
 	if err := json.Unmarshal([]byte(content), &fields); err != nil {
-		return nil, fmt.Errorf("ошибка парсинга JSON из ответа Qwen (%s): %w", content, err)
+		return nil, fmt.Errorf("ошибка парсинга JSON из ответа Ollama (%s): %w", content, err)
 	}
 
 	return &fields, nil

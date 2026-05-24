@@ -8,93 +8,61 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
+	"time"
 )
 
-type responseFormat struct {
-	Type string `json:"type"`
-}
-
 type chatRequest struct {
-	Model          string          `json:"model"`
-	Messages       []message       `json:"messages"`
-	MaxTokens      int             `json:"max_tokens"`
-	ResponseFormat *responseFormat `json:"response_format,omitempty"`
+	Model    string         `json:"model"`
+	Messages []ollMessage   `json:"messages"`
+	Stream   bool           `json:"stream"`
+	Options  map[string]any `json:"options,omitempty"`
 }
 
-type message struct {
-	Role    string        `json:"role"`
-	Content []contentPart `json:"content"`
+type ollMessage struct {
+	Role    string   `json:"role"`
+	Content string   `json:"content"`
+	Images  []string `json:"images,omitempty"`
 }
 
-type contentPart struct {
-	Type     string    `json:"type"`
-	Text     string    `json:"text,omitempty"`
-	ImageURL *imageURL `json:"image_url,omitempty"`
+type ollamaResponse struct {
+	Model   string `json:"model"`
+	Message struct {
+		Content string `json:"content"`
+	} `json:"message"`
+	Done       bool   `json:"done"`
+	DoneReason string `json:"done_reason"`
 }
 
-type imageURL struct {
-	URL string `json:"url"`
-}
-
-type chatResponse struct {
-	Choices []struct {
-		Message struct {
-			Content string `json:"content"`
-		} `json:"message"`
-	} `json:"choices"`
-}
-
-// ParseImageText отправляет изображения в DeepSeek-OCR и возвращает извлечённый текст
-func ParseImageText(ImageFolder string, imagePaths ...string) (string, error) {
+func ParseImageText(imageFolder string, imagePaths ...string) (string, error) {
 	if len(imagePaths) == 0 {
 		return "", fmt.Errorf("не передано ни одного изображения")
 	}
 
-	var content []contentPart
-	content = append(content, contentPart{
-		Type: "text",
-		Text: "Free OCR.",
-	})
-
+	images := make([]string, 0, len(imagePaths))
 	for _, path := range imagePaths {
-		// fullPath := ImageFolder + path
-		preprocessedPath, err := preprocessImage(ImageFolder, path)
-		if err != nil {
-			return "", fmt.Errorf("ошибка предобработки изображения %s: %w", path, err)
-		}
-
-		// fmt.Println("->>>", preprocessedPath, "=", fullPath)
-		// defer os.Remove(preprocessedPath)
-
-		base64Str, err := encodeFileToBase64(preprocessedPath)
+		fullPath := filepath.Join(imageFolder, path)
+		encoded, err := encodeFileToBase64(fullPath)
 		if err != nil {
 			return "", fmt.Errorf("ошибка кодирования %s: %w", path, err)
 		}
-		mime := "image/jpeg"
-		if strings.HasSuffix(strings.ToLower(path), ".png") {
-			mime = "image/png"
-		} else if strings.HasSuffix(strings.ToLower(path), ".gif") {
-			mime = "image/gif"
-		}
-		dataURL := fmt.Sprintf("data:%s;base64,%s", mime, base64Str)
-		content = append(content, contentPart{
-			Type: "image_url",
-			ImageURL: &imageURL{
-				URL: dataURL,
-			},
-		})
+		images = append(images, encoded)
 	}
 
 	reqBody := chatRequest{
-		Model: "deepseek-ai/DeepSeek-OCR-2",
-		Messages: []message{
+		Model: "deepseek-ocr",
+		Messages: []ollMessage{
 			{
 				Role:    "user",
-				Content: content,
+				Content: "Free OCR. Return only the text from the image.",
+				Images:  images,
 			},
 		},
-		MaxTokens: 4096,
+		Stream: false,
+		Options: map[string]any{
+			"temperature": 0,
+		},
 	}
 
 	jsonData, err := json.Marshal(reqBody)
@@ -102,8 +70,8 @@ func ParseImageText(ImageFolder string, imagePaths ...string) (string, error) {
 		return "", fmt.Errorf("ошибка сериализации JSON: %w", err)
 	}
 
-	url := "http://localhost:8001/v1/chat/completions"
-	resp, err := http.Post(url, "application/json", bytes.NewBuffer(jsonData))
+	client := &http.Client{Timeout: 5 * time.Minute}
+	resp, err := client.Post("http://localhost:11434/api/chat", "application/json", bytes.NewBuffer(jsonData))
 	if err != nil {
 		return "", fmt.Errorf("ошибка HTTP-запроса: %w", err)
 	}
@@ -118,16 +86,17 @@ func ParseImageText(ImageFolder string, imagePaths ...string) (string, error) {
 		return "", fmt.Errorf("сервер вернул статус %d: %s", resp.StatusCode, string(respBody))
 	}
 
-	var chatResp chatResponse
-	if err := json.Unmarshal(respBody, &chatResp); err != nil {
+	var ollamaResp ollamaResponse
+	if err := json.Unmarshal(respBody, &ollamaResp); err != nil {
 		return "", fmt.Errorf("ошибка разбора ответа: %w", err)
 	}
 
-	if len(chatResp.Choices) == 0 {
-		return "", fmt.Errorf("ответ не содержит choices")
+	text := strings.TrimSpace(ollamaResp.Message.Content)
+	if text == "" {
+		return "", fmt.Errorf("модель вернула пустой ответ, done_reason=%s", ollamaResp.DoneReason)
 	}
 
-	return chatResp.Choices[0].Message.Content, nil
+	return text, nil
 }
 
 func encodeFileToBase64(filename string) (string, error) {
