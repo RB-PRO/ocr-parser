@@ -12,8 +12,6 @@ import (
 
 const (
 	ImageFolder = ".\\"
-	//ImageFolder = "images/"
-	//ImageFolder = "images_test/"
 )
 
 func main() {
@@ -31,6 +29,7 @@ func main() {
 			}
 
 			fmt.Println("->", img)
+			// fmt.Println(text)
 		}
 
 		allTexts = append(allTexts, allText)
